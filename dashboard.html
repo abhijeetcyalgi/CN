@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>NetWatch · Network Event Monitor</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;700;800&display=swap');
+
+  :root {
+    --bg:       #080c14;
+    --panel:    #0d1422;
+    --border:   #1a2540;
+    --accent:   #00e5ff;
+    --green:    #00ff88;
+    --yellow:   #ffd600;
+    --orange:   #ff7043;
+    --red:      #ff1744;
+    --dim:      #3a4a6a;
+    --text:     #c8d8f0;
+    --text-dim: #4a6080;
+    --mono:     'JetBrains Mono', monospace;
+    --ui:       'Syne', sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--mono); }
+
+  /* ── Layout ── */
+  body { display: grid; grid-template-rows: 56px 1fr; min-height: 100vh; overflow: hidden; }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(90deg, #080c14, #0d1831);
+    z-index: 10;
+  }
+  .logo { font-family: var(--ui); font-size: 20px; font-weight: 800; color: var(--accent);
+    display: flex; align-items: center; gap: 8px; }
+  .logo::before { content:''; width:10px; height:10px; border-radius:50%; background:var(--accent);
+    box-shadow: 0 0 12px var(--accent); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+  #conn-badge { font-size:11px; padding:3px 12px; border-radius:20px; border:1px solid; }
+  #conn-badge.live   { border-color:var(--green); color:var(--green); }
+  #conn-badge.dead   { border-color:var(--red);   color:var(--red); }
+
+  main {
+    display: grid;
+    grid-template-columns: 290px 1fr;
+    grid-template-rows: auto auto auto 1fr;
+    gap: 10px; padding: 10px;
+    overflow: hidden;
+    height: calc(100vh - 56px);
+  }
+
+  /* ── Panels ── */
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px; overflow: hidden;
+  }
+  .ptitle {
+    font-family: var(--ui); font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 2px; color: var(--text-dim);
+    margin-bottom: 12px; display: flex; align-items: center; gap: 8px;
+  }
+  .ptitle::after { content:''; flex:1; height:1px; background:var(--border); }
+
+  /* ── KPI strip ── */
+  #kpi { grid-column: 1/-1; display: grid; grid-template-columns: repeat(6,1fr); gap: 8px; }
+  .kpi {
+    background:var(--panel); border:1px solid var(--border); border-radius:8px;
+    padding:12px 16px; display:flex; flex-direction:column; gap:3px;
+    transition:border-color .3s;
+  }
+  .kpi:hover { border-color:var(--accent); }
+  .kpi-label { font-size:10px; text-transform:uppercase; letter-spacing:1.5px; color:var(--text-dim); }
+  .kpi-value { font-family:var(--ui); font-size:28px; font-weight:800; line-height:1; }
+  .kpi-sub   { font-size:10px; color:var(--text-dim); }
+  .c-accent{ color:var(--accent); } .c-green{ color:var(--green); }
+  .c-yellow{ color:var(--yellow); } .c-orange{ color:var(--orange); } .c-red{ color:var(--red); }
+
+  /* ── UDP stats bar ── */
+  #udp-bar {
+    grid-column:1/-1; display:flex; gap:20px; align-items:center;
+    background:var(--panel); border:1px solid var(--border); border-radius:8px;
+    padding:7px 16px; font-size:11px; color:var(--text-dim);
+  }
+  #udp-bar span { color:var(--text); font-weight:600; }
+  #udp-bar .sep { width:1px; height:16px; background:var(--border); }
+
+  /* ── Left column ── */
+  #left-col {
+    grid-column:1; grid-row:3/5;
+    display:flex; flex-direction:column; gap:10px;
+    overflow-y:auto; max-height:calc(100vh - 56px - 66px - 54px - 20px);
+  }
+
+  /* Node cards */
+  .node-card {
+    border:1px solid var(--border); border-radius:6px; padding:10px 12px;
+    margin-bottom:1px; position:relative; overflow:hidden; transition:all .2s;
+  }
+  .node-card::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; }
+  .node-card.healthy   { border-color:#1a3a2a; } .node-card.healthy::before   { background:var(--green); }
+  .node-card.degraded  { border-color:#3a3a1a; } .node-card.degraded::before  { background:var(--yellow); }
+  .node-card.critical  { border-color:#3a1a1a; } .node-card.critical::before  { background:var(--orange); }
+  .node-card.down      { border-color:#4a1010; animation:flashB .8s infinite; } .node-card.down::before { background:var(--red); }
+  .node-card.unreachable { opacity:.5; } .node-card.unreachable::before { background:var(--dim); }
+  @keyframes flashB { 0%,100%{border-color:#4a1010} 50%{border-color:var(--red)} }
+
+  .nh { display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; }
+  .nid { font-weight:700; font-size:12px; color:var(--accent); }
+  .ns { font-size:10px; padding:2px 7px; border-radius:10px; text-transform:uppercase; font-weight:600; }
+  .ns-healthy     { background:#002a15; color:var(--green); }
+  .ns-degraded    { background:#2a2500; color:var(--yellow); }
+  .ns-critical    { background:#2a0000; color:var(--orange); }
+  .ns-down        { background:#3a0000; color:var(--red); }
+  .ns-unreachable { background:#1a1a1a; color:var(--dim); }
+  .nreg { font-size:10px; color:var(--text-dim); margin-bottom:5px; }
+  .nmetrics { display:grid; grid-template-columns:1fr 1fr; gap:2px; }
+  .mp { font-size:10px; display:flex; justify-content:space-between;
+    background:#0a101e; padding:2px 6px; border-radius:3px; }
+  .uptime-bar { height:3px; border-radius:2px; background:var(--border); margin-top:5px; }
+  .uptime-fill { height:100%; border-radius:2px; transition:width .5s; }
+
+  /* ── Right column ── */
+  #right-col {
+    grid-column:2; grid-row:3/5;
+    display:flex; flex-direction:column; gap:10px;
+    overflow: hidden;
+  }
+
+  /* Timeline chart */
+  #timeline-panel { flex-shrink:0; }
+  #timeline-canvas { width:100%; height:80px; display:block; }
+
+  /* Aggregation summary row */
+  #agg-row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; flex-shrink:0; }
+  .agg-card {
+    background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px;
+  }
+  .agg-title { font-size:10px; text-transform:uppercase; letter-spacing:1.5px; color:var(--text-dim); margin-bottom:8px; }
+  .agg-row-item { display:flex; justify-content:space-between; font-size:11px; padding:2px 0; }
+  .agg-row-item span { color:var(--text-dim); }
+
+  /* Event feed */
+  #feed-panel { flex:1; overflow:hidden; display:flex; flex-direction:column; }
+  #feed-body  { overflow-y:auto; flex:1; }
+  .erow {
+    display:grid; grid-template-columns:78px 72px 90px 70px 1fr;
+    gap:6px; padding:5px 4px; font-size:11px;
+    border-bottom:1px solid #10182a; align-items:center;
+  }
+  .erow.new { animation:flashR .5s ease; }
+  @keyframes flashR { 0%{background:#0a2540} 100%{background:transparent} }
+  .et { color:var(--text-dim); font-size:10px; }
+  .en { color:var(--accent); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .esev { text-align:center; font-size:10px; padding:1px 5px; border-radius:3px; font-weight:700; }
+  .si{background:#0a2030;color:#4a90d0} .sw{background:#2a2000;color:var(--yellow)}
+  .sc{background:#2a0a00;color:var(--orange)} .sf{background:#3a0000;color:var(--red);animation:flashR .5s infinite}
+  .ed { color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  ::-webkit-scrollbar { width:3px; }
+  ::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">NetWatch</div>
+  <div id="conn-badge" class="dead">● CONNECTING</div>
+  <div style="font-size:11px;color:var(--text-dim)" id="last-upd">—</div>
+</header>
+
+<main>
+  <!-- KPI strip -->
+  <div id="kpi">
+    <div class="kpi"><div class="kpi-label">Total Nodes</div><div class="kpi-value c-accent" id="k-nodes">—</div><div class="kpi-sub">discovered</div></div>
+    <div class="kpi"><div class="kpi-label">Healthy</div><div class="kpi-value c-green" id="k-healthy">—</div><div class="kpi-sub">nodes</div></div>
+    <div class="kpi"><div class="kpi-label">Warnings</div><div class="kpi-value c-yellow" id="k-warn">—</div><div class="kpi-sub">events</div></div>
+    <div class="kpi"><div class="kpi-label">Critical</div><div class="kpi-value c-orange" id="k-crit">—</div><div class="kpi-sub">events</div></div>
+    <div class="kpi"><div class="kpi-label">Failures</div><div class="kpi-value c-red" id="k-fail">—</div><div class="kpi-sub">events</div></div>
+    <div class="kpi"><div class="kpi-label">Total Events</div><div class="kpi-value c-accent" id="k-total">—</div><div class="kpi-sub">last 5 min</div></div>
+  </div>
+
+  <!-- UDP stats bar -->
+  <div id="udp-bar">
+    <div>UDP Received: <span id="u-recv">—</span></div>
+    <div class="sep"></div>
+    <div title="Packets nodes dropped before sending (5% simulated loss)">Node Simulated Drops: <span id="u-sim-loss" style="color:var(--yellow)">—</span></div>
+    <div class="sep"></div>
+    <div title="Malformed/unreadable packets server discarded">Bad Packets (server): <span id="u-drop">—</span></div>
+    <div class="sep"></div>
+    <div>Edge Filtered: <span id="u-filt">—</span></div>
+    <div class="sep"></div>
+    <div>Simulated Loss: <span style="color:var(--yellow)">5%</span></div>
+    <div class="sep"></div>
+    <div>Filter Window: <span style="color:var(--yellow)">10s / max 3</span></div>
+    <div class="sep"></div>
+    <div id="last-upd2" style="margin-left:auto;color:var(--text-dim)">—</div>
+  </div>
+
+  <!-- Left column: node cards -->
+  <div id="left-col">
+    <div class="panel" style="padding:12px">
+      <div class="ptitle">Live Nodes</div>
+      <div id="nodes-list">— awaiting nodes —</div>
+    </div>
+  </div>
+
+  <!-- Right column -->
+  <div id="right-col">
+
+    <!-- Timeline -->
+    <div class="panel" id="timeline-panel">
+      <div class="ptitle">Events per minute · last 5 min</div>
+      <canvas id="timeline-canvas"></canvas>
+    </div>
+
+    <!-- Aggregation row: region summary + severity breakdown + metric averages -->
+    <div id="agg-row">
+      <div class="agg-card">
+        <div class="agg-title">Region distribution</div>
+        <div id="region-list">—</div>
+      </div>
+      <div class="agg-card">
+        <div class="agg-title">Severity breakdown</div>
+        <div id="sev-breakdown">—</div>
+      </div>
+      <div class="agg-card">
+        <div class="agg-title">Fleet avg metrics</div>
+        <div id="fleet-avgs">—</div>
+      </div>
+    </div>
+
+    <!-- Live event feed -->
+    <div class="panel" id="feed-panel">
+      <div class="ptitle">Live Event Feed</div>
+      <div class="erow" style="color:var(--text-dim);font-size:10px;border-bottom:1px solid var(--border)">
+        <div>TIME</div><div>NODE</div><div>METRIC</div><div>SEVERITY</div><div>DETAIL</div>
+      </div>
+      <div id="feed-body">— awaiting events —</div>
+    </div>
+
+  </div>
+</main>
+
+<script>
+// ── Helpers ────────────────────────────────────────
+function sevClass(s){ return {info:'si',warning:'sw',critical:'sc',failure:'sf'}[s]||'si'; }
+function metricColor(m,v){
+  const t={cpu:{w:70,c:90},memory:{w:75,c:92},latency:{w:150,c:500},
+           packet_loss:{w:5,c:20},bandwidth:{w:80,c:95},disk:{w:80,c:95}};
+  const r=t[m]; if(!r) return 'var(--text)';
+  return v>=r.c?'var(--red)':v>=r.w?'var(--yellow)':'var(--green)';
+}
+function fmt(ts){ return new Date(ts*1000).toLocaleTimeString(); }
+
+// ── Timeline canvas ────────────────────────────────
+const canvas=document.getElementById('timeline-canvas');
+const ctx=canvas.getContext('2d');
+let lastTimeline=[];
+
+function drawTimeline(data){
+  lastTimeline=data;
+  const W=canvas.parentElement.clientWidth-28, H=80;
+  canvas.width=W; canvas.height=H;
+  ctx.clearRect(0,0,W,H);
+  if(!data||!data.length) return;
+  const max=Math.max(...data.map(d=>d.events),1);
+  const bw=W/data.length;
+  data.forEach((d,i)=>{
+    const x=i*bw+1;
+    const bh=(d.events/max)*(H-18);
+    const bh_c=(d.critical/max)*(H-18);
+    const bh_w=(d.warning/max)*(H-18);
+    const y=H-14-bh;
+    // bg
+    ctx.fillStyle='#0d1831';
+    ctx.fillRect(x,2,bw-2,H-16);
+    // total (blue)
+    if(bh>0){ctx.fillStyle='rgba(0,229,255,0.2)';ctx.fillRect(x,y,bw-2,bh);}
+    // warning overlay
+    if(bh_w>0){ctx.fillStyle='rgba(255,214,0,0.35)';ctx.fillRect(x,H-14-bh_w,bw-2,bh_w);}
+    // critical overlay
+    if(bh_c>0){ctx.fillStyle='rgba(255,23,68,0.5)';ctx.fillRect(x,H-14-bh_c,bw-2,bh_c);}
+    // label
+    ctx.fillStyle='#4a6080'; ctx.font='9px JetBrains Mono,monospace'; ctx.textAlign='center';
+    ctx.fillText(i===data.length-1?'now':`-${data.length-1-i}m`, x+(bw-2)/2, H-2);
+    if(d.events>0){ctx.fillStyle='#c8d8f0';ctx.fillText(d.events,x+(bw-2)/2,y-3);}
+  });
+}
+
+// ── Render node cards ──────────────────────────────
+function renderNodes(nodes){
+  const c=document.getElementById('nodes-list');
+  if(!nodes||!nodes.length){c.textContent='— no nodes —';return;}
+  const order={down:0,critical:1,degraded:2,unreachable:3,healthy:4};
+  const sorted=[...nodes].sort((a,b)=>(order[a.status]||5)-(order[b.status]||5));
+  c.innerHTML=sorted.map(n=>{
+    const metrics=Object.entries(n.avg_metrics||{}).map(([k,v])=>
+      `<div class="mp"><span>${k}</span>
+       <span style="color:${metricColor(k,v)};font-weight:600">${v}${k==='latency'?'ms':'%'}</span></div>`
+    ).join('');
+    const age=Math.round(Date.now()/1000-n.last_seen);
+    const uptimePct=n.uptime_pct||0;
+    const uptimeColor=uptimePct>80?'var(--green)':uptimePct>50?'var(--yellow)':'var(--red)';
+    return `<div class="node-card ${n.status}">
+      <div class="nh">
+        <div class="nid">${n.node_id}</div>
+        <div class="ns ns-${n.status}">${n.status}</div>
+      </div>
+      <div class="nreg">${n.region} · ${age}s ago · ${n.total_events} events</div>
+      <div class="nmetrics">${metrics}</div>
+      <div class="uptime-bar"><div class="uptime-fill" style="width:${uptimePct}%;background:${uptimeColor}"></div></div>
+      <div style="font-size:9px;color:var(--text-dim);margin-top:2px">uptime ${uptimePct}%</div>
+    </div>`;
+  }).join('');
+}
+
+// ── Render aggregation panels ──────────────────────
+function renderAggregation(data){
+  // Region distribution
+  const rd=document.getElementById('region-list');
+  if(data.region_summary && Object.keys(data.region_summary).length){
+    rd.innerHTML=Object.entries(data.region_summary).map(([r,c])=>
+      `<div class="agg-row-item"><span>${r}</span><strong>${c} node${c>1?'s':''}</strong></div>`
+    ).join('');
+  } else { rd.textContent='—'; }
+
+  // Severity breakdown with bars
+  const sb=document.getElementById('sev-breakdown');
+  const t=data.totals||{};
+  const total=Object.values(t).reduce((a,b)=>a+b,0)||1;
+  const sevs=[
+    {k:'info',    col:'#4a90d0'},
+    {k:'warning', col:'var(--yellow)'},
+    {k:'critical',col:'var(--orange)'},
+    {k:'failure', col:'var(--red)'},
+  ];
+  sb.innerHTML=sevs.map(({k,col})=>{
+    const n=t[k]||0;
+    const pct=Math.round((n/total)*100);
+    return `<div style="margin-bottom:4px">
+      <div class="agg-row-item"><span style="color:${col}">${k}</span><strong>${n}</strong></div>
+      <div style="height:3px;border-radius:2px;background:var(--border)">
+        <div style="height:100%;width:${pct}%;background:${col};border-radius:2px;transition:width .5s"></div>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Fleet-wide metric averages
+  const fa=document.getElementById('fleet-avgs');
+  const nodes=data.nodes||[];
+  if(!nodes.length){fa.textContent='—';return;}
+  const metricKeys=['cpu','memory','latency','bandwidth','disk'];
+  const fleetAvgs={};
+  metricKeys.forEach(m=>{
+    const vals=nodes.map(n=>n.avg_metrics&&n.avg_metrics[m]).filter(v=>v!=null);
+    if(vals.length) fleetAvgs[m]=Math.round(vals.reduce((a,b)=>a+b,0)/vals.length);
+  });
+  fa.innerHTML=Object.entries(fleetAvgs).map(([m,v])=>
+    `<div class="agg-row-item">
+      <span>${m}</span>
+      <strong style="color:${metricColor(m,v)}">${v}${m==='latency'?'ms':'%'}</strong>
+    </div>`
+  ).join('');
+}
+
+// ── Event feed ─────────────────────────────────────
+const MAX_ROWS=200;
+let feedRows=[];
+
+function addRow(ev, isNew=false){
+  const detail=ev.detail||(ev.metric?`${ev.metric}=${ev.value}`:ev.type);
+  feedRows.unshift({
+    ts:fmt(ev.timestamp||ev.server_ts),
+    nid:ev.node_id||'?',
+    metric:ev.metric||ev.type||'—',
+    sev:ev.severity||'info',
+    detail, isNew
+  });
+  if(feedRows.length>MAX_ROWS) feedRows.pop();
+}
+
+function renderFeed(){
+  const fb=document.getElementById('feed-body');
+  if(!feedRows.length){fb.textContent='— awaiting events —';return;}
+  fb.innerHTML=feedRows.map((r,i)=>`
+    <div class="erow${r.isNew&&i===0?' new':''}">
+      <div class="et">${r.ts}</div>
+      <div class="en">${r.nid}</div>
+      <div style="font-size:10px;color:var(--text-dim)">${r.metric}</div>
+      <div class="esev ${sevClass(r.sev)}">${r.sev}</div>
+      <div class="ed">${r.detail}</div>
+    </div>`).join('');
+}
+
+// ── Apply full snapshot ─────────────────────────────
+function applySnapshot(d){
+  document.getElementById('k-nodes').textContent   = d.total_nodes??'—';
+  document.getElementById('k-healthy').textContent = d.healthy_nodes??'—';
+  document.getElementById('k-warn').textContent    = d.totals?.warning??0;
+  document.getElementById('k-crit').textContent    = d.totals?.critical??0;
+  document.getElementById('k-fail').textContent    = d.totals?.failure??0;
+  const total=(d.totals?.info||0)+(d.totals?.warning||0)+(d.totals?.critical||0)+(d.totals?.failure||0);
+  document.getElementById('k-total').textContent   = total;
+
+  if(d.udp_stats){
+    document.getElementById('u-recv').textContent = d.udp_stats.received;
+    // 'dropped' = malformed/undecodable packets on server side
+    // Simulated node drops happen BEFORE sending so server never sees them
+    document.getElementById('u-drop').textContent = d.udp_stats.dropped;
+    // Show simulated loss info
+    const recv = d.udp_stats.received || 0;
+    const simDrop = Math.round(recv * 0.05);  // nodes drop ~5% before sending
+    const lossEl = document.getElementById('u-sim-loss');
+    if(lossEl) lossEl.textContent = '~' + simDrop + ' (~5%)';
+    document.getElementById('u-filt').textContent = d.udp_stats.filtered;
+  }
+  const ts=new Date().toLocaleTimeString();
+  document.getElementById('last-upd').textContent  = 'Updated '+ts;
+  document.getElementById('last-upd2').textContent = 'Last poll: '+ts;
+
+  drawTimeline(d.timeline||[]);
+  renderNodes(d.nodes||[]);
+  renderAggregation(d);
+
+  const b=document.getElementById('conn-badge');
+  b.className='live'; b.textContent='● LIVE';
+}
+
+// ── Poll snapshot every 3s ──────────────────────────
+async function poll(){
+  try{
+    const r=await fetch('/api/snapshot');
+    const d=await r.json();
+    applySnapshot(d);
+  }catch(e){
+    document.getElementById('conn-badge').className='dead';
+    document.getElementById('conn-badge').textContent='● DISCONNECTED';
+  }
+}
+
+// ── SSE live event stream ───────────────────────────
+function connectSSE(){
+  const es=new EventSource('/events');
+  es.onmessage=e=>{
+    try{ const ev=JSON.parse(e.data); addRow(ev,true); renderFeed(); }catch(_){}
+  };
+  es.onerror=()=>{
+    document.getElementById('conn-badge').className='dead';
+    document.getElementById('conn-badge').textContent='● RECONNECTING';
+    setTimeout(connectSSE,3000);
+  };
+}
+
+// ── Boot ────────────────────────────────────────────
+poll();
+setInterval(poll,3000);
+connectSSE();
+window.addEventListener('resize',()=>drawTimeline(lastTimeline));
+</script>
+</body>
+</html>
